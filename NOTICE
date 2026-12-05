@@ -25,4 +25,10 @@ This project includes material from third-party projects:
    Copyright (c) 2026 DietrichGebert. The refine mode (skills/review-kit/references/refine.md)
    adapts its "smallest complete change" ladder, lean checklist and plain-English finding shape.
 
+6. cursor/plugins pstack (https://github.com/cursor/plugins/tree/main/pstack), MIT License,
+   Copyright (c) 2026 Lauren Tan. "Proof by run" in references/verification.md and the sameness
+   and pin checks in references/refine.md adapt its evidence ladder and "one fact it's safe
+   because of" (blast-radius), run-proven findings (interrogate) and "a check you've never seen
+   fail proves nothing" (create-formal-verification-skill).
+
 A copy of the Apache License 2.0 is available at https://www.apache.org/licenses/LICENSE-2.0.
