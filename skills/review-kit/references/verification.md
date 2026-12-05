@@ -24,14 +24,93 @@ function: it will be called, and the code is what ships.
    deliveries of event e1 both pass the existence check during `await ack()`"). If you cannot
    write one, the candidate is `refuted` (say why) or a style opinion (drop it as out of scope).
 3. **Try to disprove it**, and name what you checked: an upstream guard or validation, the caller
-   that already handles it, a type or schema constraint, a unique index, a lock, a test that
-   covers exactly this, the contract or a comment declaring it intended, unchanged pre-existing code.
-4. **Settle contested ones cheaply when you can.** For pure logic (arithmetic, parsing, date math,
-   string handling, a small class), a 5–15 line repro script is the best evidence. Write it under
-   `$PKG/repro/`, run it only with `--run` or after the user approves, never against real
-   services, and quote the output. A repro that shows the wrong result makes it `confirmed` with
-   `evidence_status: test-reproduced`.
+   that already handles it, a type or schema constraint, a unique index, a lock, a test you ran
+   that exercises exactly this trigger (see "A test is a disproof only when it ran"), the contract
+   or a comment declaring it intended, unchanged pre-existing code.
+4. **Prove contested ones by running them** (see "Proof by run" below). For a Critical or
+   Important candidate in pure logic that reading alone does not settle, a 5–15 line repro test
+   is the best evidence and it runs by default. A failing repro makes it `confirmed` with
+   `evidence_status: test-reproduced`; a passing one that exercises the exact trigger makes it
+   `refuted`, with the output as the disproof.
 5. **Label, then set severity by impact** (below). Likelihood belongs in the text, not in the label.
+
+## Proof by run
+
+A write-up that sounds right reads the same whether or not it is true. So every finding says how
+far its proof got, and the cheap step from "I traced it" to "I ran it" is taken by default.
+
+| Level | Proof | `evidence_status` |
+|---|---|---|
+| 1 | Said so: no line cited | never reported |
+| 2 | Pointed at the line | never `confirmed` on its own |
+| 3 | Traced: the trigger walked step by step to the wrong result in the code | `source-verified` |
+| 4 | Ran: a repro calling the real code fails the way the finding says | `test-reproduced` |
+
+**When to run.** Unless `--no-run` was given, write and run a repro for each Critical or
+Important candidate that is (a) pure logic: arithmetic, parsing, dates, string handling, state in
+one class, a function you can call with literal inputs, and (b) contested: you could not settle it
+by reading, or you are about to label it `plausible` or `refuted`. Also run one for any confirmed
+Critical in such code, so the report carries the output. At most 6 repros per review. Skip code
+that needs a database, network, queue, real files outside a temp folder, a running server or
+secrets: those stay at level 3, and the report says "not run: needs <thing>".
+
+**How.** One file per finding, `$PKG/repro/test_<id>_<slug>.py`, written as a pytest test with
+plain `assert`s that state the **correct** behavior with the trigger's real values, so it fails
+today and passes after the fix:
+
+```python
+from shop.money import split            # import the project the way its tests do
+
+def test_split_keeps_total():
+    parts = split(1000, 3)
+    assert sum(parts) == 1000, f"split(1000, 3) -> {parts}, sum {sum(parts)}"
+```
+
+Run every repro at once, in one Bash call:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/run_repro.py" --source <source root> "$PKG"/repro/test_*.py
+```
+
+It needs no pytest, uses the project's `.venv` when there is one, refuses outside network, and
+stops each file after 20 s. Read the result per file:
+
+- **exit 1, `failed`** (or `error` with the exception the finding predicts): the bug is shown.
+  `confirmed`, `test-reproduced`; `test_evidence` gets the printed command, `exit_code: 1`, the
+  `observed` line, `setup_succeeded: true`, `target_exercised: true`, and `repro` (the file path).
+- **exit 0, `passed`**: the trigger behaves. If the test called the cited code with the exact
+  trigger, `refuted`, and the disproof is the command and its output. If you are not sure it
+  reached the cited lines, keep the earlier label and say what the run showed.
+- **exit 2 (setup failed), exit 3 (timeout), `error` with an unrelated exception, or "network
+  blocked"**: the run proves nothing. Fix the repro once if the fix is obvious (a wrong import
+  path); otherwise keep the label from reading and say "repro inconclusive: <why>".
+
+Never weaken a repro until it passes, and never edit the project to make one import. Repros live
+only in `PKG`; the report gives each run-proven finding's file so `/rk:fix` (or the author) can
+copy it into the project's tests.
+
+**Generated inputs.** When the claim is "for some input" rather than one known trigger (rounding,
+parsing, ordering), the repro may loop over a few hundred generated inputs (`random.Random(0)`, or
+`hypothesis` if the project already depends on it) and assert the property; print the first
+input that breaks it.
+
+### A test is a disproof only when it ran
+
+"A test covers this" refutes a candidate only after you ran that one test (its pytest node id,
+with a timeout) and it passed, **and** you read it and it drives the exact trigger, not a nearby
+case. Running one named unit test is allowed by default; a test that needs a database, services
+or the whole suite needs `--run`. Not run, or a nearby case only: the test is not a disproof, so
+the candidate is `plausible` with "run `<test id>`" as its check.
+
+### Safe because
+
+A review that finds nothing still makes a claim: that the change is safe. Most changes that look
+risky are safe because of one fact ("the new cache key includes the tenant id, so entries never
+cross tenants"; "`retry()` only re-sends when the first call raised before the write"). For every
+completed review of a nonempty change, name that one fact, the level its proof reached, and the
+evidence, in `safe_because`. Prove it by running when it is pure logic and cheap; otherwise trace
+it and cite the line. If you cannot name one, say so: that itself is worth knowing. With
+Critical or Important findings, the fact is about the rest of the change and may be omitted.
 
 ## Never a reason to refute
 
@@ -110,9 +189,14 @@ A stated rationale in the PR ("kept simple") does not lower severity. Judge the 
       "verified_by": "read | test",
       "evidence_status": "source-verified | test-reproduced",
       "contract_ref": "M2",
-      "suggestion": "optional exact replacement for line_start..line_end"
+      "suggestion": "optional exact replacement for line_start..line_end",
+      "test_evidence": {"command": "python3 repro/test_F1_split.py", "exit_code": 1,
+        "observed": "split(1000, 3) -> [333, 333, 333], sum 999", "setup_succeeded": true,
+        "target_exercised": true, "repro": "<PKG>/repro/test_F1_split.py"}
     }
   ],
+  "safe_because": {"fact": "the one fact the change is safe because of", "proof": "ran | traced | unproven",
+                   "evidence": "the command and output, or file:line"},
   "plausible": [{"title": "...", "file": "...", "line_start": 0, "check": "what fact decides it", "confidence": 60}],
   "dropped": [{"title": "...", "reason": "the disproof, with file:line"}],
   "spec_status": [{"id": "M1", "status": "met | missing | misunderstood | cannot_verify", "evidence": "file:line"}],
@@ -125,4 +209,6 @@ Verdict: `dont-ship` if any Critical finding; `ship-after-fixes` if any Importan
 a requested test run or the second model was unavailable; `failed` for a failed review;
 `nothing-to-review` for an empty diff. Every non-completed status uses `verdict: inconclusive`.
 `test-reproduced` needs `test_evidence` with `command`, numeric `exit_code`, `observed`,
-`setup_succeeded: true` and `target_exercised: true`.
+`setup_succeeded: true` and `target_exercised: true` (plus `repro`, the file, when it is a repro).
+`safe_because` is optional; when present, `fact` is nonempty and `proof` is `ran`, `traced` or
+`unproven`.

@@ -109,7 +109,7 @@ means pr mode.
 
 **Target**: nothing (current branch vs its base, plus uncommitted work), `main...feature`, a commit,
 a PR number or URL, or a path.
-**Flags**: `--html` / `--no-html` · `--second-model` · `--run` (pre-approve tests and repro scripts) ·
+**Flags**: `--html` / `--no-html` · `--second-model` · `--run` (pre-approve the project's tests) · `--no-run` (skip repro tests) ·
 `--all` (show minor findings) · `--open` · `--html-out <dir>` · `--focus "auth changes"` · `--base develop` · pr mode: `--post`, `--quick` · refine: `--apply`, `--for "next change"`, `--comments`, `--tests`.
 
 ## Why it is fast
@@ -137,8 +137,17 @@ Every candidate gets one of three labels:
 | refuted | specific code, test or doc disproves it | Dismissed, one line with the disproof |
 
 Rarity is never a disproof ("two webhooks in the same second" is an ordinary production event), and
-"nothing calls it yet" is not a disproof for new code. With `--run`, contested pure-logic findings
-are settled with a tiny repro script.
+"nothing calls it yet" is not a disproof for new code.
+
+**Proof by run.** A write-up that sounds right reads the same whether or not it is true, so the
+review runs what it cheaply can. Contested Critical and Important findings in pure logic get a
+5–15 line repro test (pytest style, asserting the correct behavior), and all of them run in one
+call through `scripts/run_repro.py`: a temp working folder, outside network refused, 20 s per file,
+the project's `.venv` when there is one. A failing repro confirms the finding and ships with it as a
+ready test for `/rk:fix`; a passing one dismisses it with the output as the disproof. "A test covers
+this" counts as a disproof only after that test was run. Every review of a clean change also names
+the one fact the change is **safe because of**, and whether that fact was run, traced or unproven.
+`--no-run` turns repros off; the project's own test suite still runs only with `--run`.
 
 ## Python depth
 

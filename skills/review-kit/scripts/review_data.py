@@ -111,6 +111,12 @@ def validate_review(value, meta=None):
                     "ship-after-fixes" if any(f["severity"] == "important" for f in findings) else "ship")
         if value.get("verdict") != expected:
             raise ValueError(f"Verdict must be {expected} for the verified findings")
+    safe = value.get("safe_because")
+    if safe is not None:
+        validate_schema(safe, {"type": "object", "required": ["fact", "proof"], "properties": {
+            "fact": {"type": "string", "minLength": 1},
+            "proof": {"enum": ["ran", "traced", "unproven"]},
+            "evidence": {"type": "string"}}}, "safe_because")
     for key in ("plausible", "dropped"):
         if not isinstance(value.get(key, []), list):
             raise ValueError(f"findings.json {key} must be an array")

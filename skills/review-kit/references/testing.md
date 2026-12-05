@@ -6,8 +6,10 @@ specific doubt… a focused test, never a package-wide suite"), agent-skills cod
 (mutation check), agent-skills test-engineer (test levels, Prove-It pattern),
 agent-skills browser-testing-with-devtools (live UI checks).
 
-The user's standing rule: **ask before running anything**, unless `--run` was passed.
-Non-interactive without `--run`: propose only, never run.
+The user's standing rule: **ask before running the project's tests**, unless `--run` was passed.
+Non-interactive without `--run`: propose only, never run. Repro tests that review mode writes under
+`PKG` are the exception: they run by default through `run_repro.py` (verification.md, "Proof by
+run"), and `--no-run` turns them off.
 
 ## 1. Propose
 

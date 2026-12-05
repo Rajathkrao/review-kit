@@ -19,7 +19,7 @@ SEV = {"critical": "Critical", "important": "Important", "minor": "Minor"}
 ICON = {"critical": "🔴", "important": "🟠", "minor": "🟡"}
 RANK = {"critical": 0, "important": 1, "minor": 2}
 VERDICT = {"dont-ship": "🔴 Don't merge yet", "ship-after-fixes": "🟠 Merge after fixes", "ship": "✅ Looks good to merge"}
-EVIDENCE = {"source-verified": "confirmed by reading the code", "test-reproduced": "reproduced with a test"}
+EVIDENCE = {"source-verified": "traced in the code", "test-reproduced": "shown by running a repro"}
 MARK = "<!-- review-kit"  # hidden marker so later runs can find their own comments
 MAX_BODY = 60000          # GitHub rejects comment bodies over 65,536 characters
 FIX_ONE = "Fix this code review finding. Write a failing test first if the project has tests, make the smallest change that removes the root cause, then run the closest tests."
@@ -91,6 +91,8 @@ def evidence_text(f):
     t = f.get("test_evidence") or {}
     if f["evidence_status"] == "test-reproduced" and t:
         lines += ["", f"Ran `{t.get('command')}` (exit {t.get('exit_code')}): {t.get('observed')}"]
+        if t.get("repro"):
+            lines.append(f"Repro test (fails today, passes after the fix): `{Path(t['repro']).name}`")
     extra = []
     if f.get("found_by") and f["found_by"] != "claude":
         extra.append(f"found by {f['found_by']}")
@@ -184,6 +186,10 @@ def build(pkg: Path, write=True):
     if contract_src:
         facts.append(f"**Checked against:** {contract_src}")
     facts.append(f"**Tests:** {tests}")
+    safe = fx.get("safe_because") or {}
+    if safe.get("fact"):
+        proof = {"ran": "proven by a run", "traced": "traced in the code", "unproven": "not proven"}.get(safe.get("proof"), "")
+        facts.append(f"**Safe because:** {' '.join(safe['fact'].split())}" + (f" ({proof})" if proof else ""))
     body += ["  \n".join(facts)]
 
     main = [f for f in findings if f["severity"] != "minor"]

@@ -3,6 +3,27 @@
 Claude Code picks up a new release only when `version` in `.claude-plugin/plugin.json` goes up.
 Compare the top entry here with the `rk v…` on a report's Execution line, or with `/plugin` → Installed.
 
+## 1.8.0 · 2026-12-05
+Proof by run, after studying how pstack (cursor/plugins) verifies agent work.
+- Findings now say how far their proof got: traced in the code, or shown by running a repro.
+  Contested Critical and Important findings in pure logic get a small pytest-style repro that runs
+  by default (no `--run` needed) through the new `scripts/run_repro.py`: files run in parallel,
+  each in a temp working folder, with outside network refused, a 20 s limit and the project's
+  `.venv` if present. A failing repro confirms the finding; a passing one dismisses it with the
+  output as the disproof. At most 6 per review. `--no-run` turns them off.
+- Each run-proven finding carries its repro file (`test_evidence.repro`); `/rk:fix` copies it
+  into the project's tests as the failing test to fix against. Shown in the report, the HTML page
+  and the PR comment.
+- "A test covers this" dismisses a finding only after that test was run and drives the exact
+  trigger; otherwise the finding stays "worth a look" with "run <test>" as the check.
+- **Safe because**: a clean review names the one fact the change is safe because of and whether
+  it was run, traced or unproven (`safe_because` in findings.json; shown in the report, the
+  verdict card and the PR summary).
+- Refine: up to 5 refactors of pure functions get a sameness check (today's function vs the
+  proposed one on edge and generated inputs), run in one call; a difference drops the refactor or
+  becomes a "Must fix". With `--apply`, every pinning test must be seen failing on a broken
+  variant of the code before a move relies on it.
+
 ## 1.7.0 · 2026-11-22
 - HTML report redesign: a slim sticky top bar (repo, branch, commit, verdict, theme), a modern sans
   type scale, stat tiles for size, effort, problems and tests, a verdict card with severity filters,

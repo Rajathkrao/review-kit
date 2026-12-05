@@ -32,7 +32,8 @@ In Codex, read `references/codex.md` first. Invoke as `$review-kit <mode> [targe
 | `--html-out <dir>` | put the HTML page in this folder instead | `<repo>/.review-kit/reviews/<run>/` (`"html_dir"` in config; `"temp"` = scratch only) |
 | `--second-model` | add an independent review by a different model | off |
 | `--post` | post the review to the PR (pr mode) | off |
-| `--run` | pre-approve running tests and repro scripts | off |
+| `--run` | pre-approve running the project's tests (suites, tests that need services) | off |
+| `--no-run` | do not run repro tests either (they run by default: small, sandboxed, under `PKG`) | off |
 | `--all` | also show minor findings | off |
 | `--quick` | in pr mode, quick depth instead of deep | off |
 | `--apply` | in refine mode, make the changes (baseline tests, a pinning test where none exists, tests after each step) | off |
@@ -125,13 +126,20 @@ Follow `references/verification.md`. Merge duplicate candidates (same location a
 
 - quick, or 5 or fewer candidates: verify inline. Re-read each cited range in the source (one
   parallel batch of Read calls), try to disprove it, label it `confirmed`, `plausible` or `refuted`.
+  Then write the repro tests that "Proof by run" in verification.md calls for and run them all
+  in ONE `run_repro.py` call (a second of runtime each); relabel from the output.
 - More than 5 candidates in deep/pr/full: number them `F1`, `F2`, … (the `id` field), split them
   by file into at most 3 groups and launch one `rk:finding-verifier` per group in ONE message,
-  passing the candidate JSON inline. With the HTML walkthrough on, also pass `HTML=yes`, the group
+  passing the candidate JSON inline, `RUN_ALLOWED` (`no` only with `--no-run`), `RUN_TESTS`
+  (`yes` with `--run`) and `RUN_SCRIPT` (the path of `scripts/run_repro.py`). With the HTML walkthrough on, also pass `HTML=yes`, the group
   number `K` and `EXPLAINER_FILE`: each verifier writes the problem write-ups for what it confirms,
   so no extra pass is needed. Keep the verifiers' ids in `findings.json`; the renderer renumbers.
 
 Static hints you confirmed are candidates like any other.
+
+**Safe because.** Before the report, name the one fact the change is safe because of and how far
+you proved it (verification.md, "Safe because"). When it is pure logic, add its repro to the same
+`run_repro.py` call.
 
 ## 4. Report
 
@@ -163,8 +171,10 @@ After the report, stop. Fix nothing unless asked.
 numbers; none given means every Critical and Important finding. If no review is in this
 conversation, run a quick review first, show its report, then fix. For each finding, in severity
 order:
-1. If the project has tests, write the finding's failing test first and run it to see it fail
-   (skip this when the fix is trivial or the code has no test setup; say so).
+1. If the finding has a repro (`test_evidence.repro`, or the report's **Test:** line), copy it
+   into the project's tests where similar tests live and run it to see it fail. Otherwise, if the
+   project has tests, write the finding's failing test first and run it to see it fail (skip this
+   when the fix is trivial or the code has no test setup; say so).
 2. Make the smallest change that removes the root cause. No drive-by refactors.
 3. Run that test plus the closest existing test file. If something else breaks and you can't fix
    it in one more try, revert this finding's edits and report it as not applied.
@@ -174,7 +184,8 @@ End with a table: finding, files changed, test command and result. Never commit,
 ## Rules for every mode
 
 - **Evidence before claims.** No finding without a file and line range you read. No "tests pass"
-  without output from a run in this session.
+  without output from a run in this session. A run beats a reading: when a repro can settle a
+  finding cheaply, run it (verification.md, "Proof by run").
 - **Changed code, real impact.** Problems on untouched lines are out of scope unless the change
   makes them reachable or worse. A change that breaks an untouched caller is in scope.
 - **Descriptions are claims.** The PR body, commit messages and comments are verified, not trusted.
@@ -184,8 +195,10 @@ End with a table: finding, files changed, test command and result. Never commit,
   code supports; see verification.md.
 - **Say what you did not check**: lenses not run, tests not run, requirements you couldn't verify.
 - **Read-only** (except refine `--apply` and fix mode). Never edit files, move HEAD
-  or change the index. Repro scripts and test output go
-  under `PKG` only, run with `--run` or after the user approves.
+  or change the index. Repro tests and test output go under `PKG` only. Repros run by default
+  through `run_repro.py` (sandboxed: temp working folder, outside network refused, 20 s limit);
+  `--no-run` turns them off. The project's own tests run only with `--run` or after the user
+  approves, except one named unit test used as a disproof.
 - **Learnings.** When the user rejects a finding with a reason or says "remember …", append one
   line to `<repo>/.review-kit/learnings.md` (create it, and add `/.review-kit/` to
   `.git/info/exclude` so it stays out of `git status`). Every review reads it.

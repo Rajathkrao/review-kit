@@ -1,6 +1,6 @@
 # Refine: make the code smaller, clearer and easier to change
 
-`/rk:refine <file | folder | target> [--apply] [--run] [--for "<next change>"] [--comments] [--tests]`
+`/rk:refine <file | folder | target> [--apply] [--run] [--no-run] [--for "<next change>"] [--comments] [--tests]`
 reviews code for structure, not only for bugs. It works at two levels in one pass:
 
 - **Moves**: at most three structural changes, each one removing several problems at once
@@ -148,6 +148,21 @@ Line-level refactors, ranked by what they save. Skip any that a move already cov
 - **Behavior is preserved.** For each refactor, name what must stay the same: return values,
   raised exceptions, side effects and their order, logging, edge cases (empty, None, duplicates),
   performance class. If anything changes, it is not a refactor; say so or drop it.
+- **Prove it by running, where it is cheap.** "Same behavior because" is a claim, and a claim that
+  sounds right reads the same whether or not it is true. Unless `--no-run` was given, for up to 5
+  refactors or move steps that rewrite a pure function's body (merge, simplify flow, stdlib swap,
+  reuse of an existing helper), write a **sameness check**: `$PKG/repro/test_same_<n>.py` that
+  imports today's function, defines the proposed version inline, and asserts both give the same
+  result or raise the same exception type, on the edge inputs you named (empty, None, zero,
+  negative, duplicates, the last item) plus a few hundred generated ones (`random.Random(0)`).
+  Pick the riskiest first: changed conditions, reordered steps, a swapped library call. Run them
+  all in ONE call: `python3 "${CLAUDE_SKILL_DIR}/scripts/run_repro.py" --source <source root>
+  "$PKG"/repro/test_same_*.py`. A difference means it is not a refactor: drop it, or, when the
+  difference shows today's code is wrong, report that under "Must fix". A setup failure or
+  timeout proves nothing; say "not run" and keep the reasoning. Deletions, moves of whole
+  functions and anything that touches I/O are traced, not run.
+- **Bugs get the same proof as in a review.** A "Must fix" bug in pure logic gets a repro test that
+  fails today (verification.md, "Proof by run"), run in the same call.
 - **Every caller still works.** Read the call sites of anything whose signature or behavior you
   touch.
 - **Shorter means easier to read.** A one-liner that needs decoding is not shorter. Clever
@@ -193,13 +208,13 @@ Line-level refactors, ranked by what they save. Skip any that a move already cov
 - **Steps:** 1) add `FEES` in `fees.py` 2) `charge()` reads it 3) `invoice()`, `report()` read it
   4) delete `skip_fee` and the copies
 - **Pinned by:** `tests/test_fees.py::test_gold_rate`; nothing covers `report()`: add one test first
-- **Same behavior because:** <what stays identical; callers checked>
+- **Same behavior because:** <what stays identical; callers checked> · proof: ran | traced
 
 ### Refactors
 **3. Reuse `billing/money.py:split_cents` instead of a second splitter** `payouts/service.py:19-22` · −4 lines
 - **Now:** <what the code does today, one sentence>
 - **Better:** <the change and why it is simpler or safer, one or two sentences>
-- **Same behavior because:** <what stays identical; callers checked>
+- **Same behavior because:** <what stays identical; callers checked> · proof: ran `repro/test_same_3.py` (412 inputs, identical) | traced
 ```diff
 -    each = amount_cents / n
 -    return [round(each) for _ in range(n)]
@@ -228,6 +243,13 @@ without it, ask once before the first run.
 2. **Pin before you move.** Where a move or a risky refactor touches behavior no test covers,
    first write one small test that records what the code does today (inputs through the public
    entry point, exact outputs and errors) and see it pass. It stays in the diff.
+   **A pin you have never seen fail proves nothing.** Right after it passes, break the pinned code
+   once (flip one condition or change one returned value), run the pin, see it fail, then undo the
+   break and confirm the file is back byte for byte (`git diff --stat` shows only your pin). A pin
+   that still passes on broken code doesn't reach the behavior: fix the pin, or don't apply the
+   move. Do the same for an existing test you rely on as the only cover for a move.
+   Sameness checks from the report run again after each step they cover, with the proposed
+   version replaced by an import of the now-changed code and today's version pasted inline.
 3. **One step at a time**, in report order, a move as its listed steps. After each, run the
    narrowest test that covers it; if it fails and one more try doesn't fix it, revert that step
    and everything of its move already applied, and go on.
@@ -240,7 +262,7 @@ without it, ask once before the first run.
 Never apply a change whose behavior you couldn't show is preserved. "Must fix" items change
 behavior, so `--apply` alone leaves them as reported; fix one only when the user names it
 ("apply 1") or through `/rk:fix`, and say which were left. Finish with the scoreboard table, the
-diff stat, tests run and their results, what was reverted and why, the public names that no
+diff stat, tests run and their results, the pins seen failing on a broken variant, what was reverted and why, the public names that no
 longer exist (code outside this repository may import them), and what you left. Never commit,
 push or touch the index: delete files with `rm`, not `git rm`.
 
