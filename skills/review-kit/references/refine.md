@@ -1,19 +1,34 @@
 # Refine: make the code smaller, clearer and easier to change
 
-`/rk:refine <file | folder | target> [--apply] [--run] [--no-run] [--for "<next change>"] [--comments] [--tests]`
-reviews code for structure, not only for bugs. It works at two levels in one pass:
+`/rk:refine <file | folder | target> [--apply] [--no-run] [--for "<next change>"] [--comments] [--tests]`
+works in two stages, and only the second one edits anything.
+
+1. **Explain.** Read the code, its callers, its tests and the project's conventions, then give a
+   short numbered list of what is worth changing: what makes the code harder to maintain today,
+   what would change and why that helps, what behavior must stay identical, how the change will be
+   verified, and any uncertainty. Bugs are kept apart from behavior-preserving improvements, and
+   structures that earn their place are named as kept. **No edits.**
+2. **Apply and verify.** The user picks: "apply 2 and 4" or "apply all recommended". That
+   authorizes the edits and every check needed to finish them, with no further questions. Each
+   chosen change is finished only when its evidence is in: baseline, pins, smallest change,
+   equivalence checks, an independent reviewer where the change is risky, then one combined
+   validation. The answer is a four-column table: Change, Benefit, Verification, Result.
+
+The suggestions come at two levels:
 
 - **Moves**: at most three structural changes, each one removing several problems at once
   (a missing concept, a module in the wrong place, a tie that should not exist).
-- **Refactors**: line-level changes (delete, reuse, merge, flatten), each with a patch and the
-  lines it saves.
+- **Refactors**: line-level changes (delete, reuse, merge, flatten), each with the lines it saves.
 
 The stance is the lazy senior developer who will maintain this: the best code is the code never
 written, every extra line must be read, tested and fixed later, and a change should land in one
 place. Nothing is asked up front; options are flags.
 
 Order of importance: **correct, safe, holds under load, tested, then lean.** A bug you notice while
-simplifying is reported first, as a finding. Lean never beats correct.
+simplifying is reported first, as a bug. Lean never beats correct.
+
+**The acceptance rule** for every applied change: a useful improvement, a preserved contract, and
+convincing evidence. Passing tests alone do not establish all three. Neither does removing lines.
 
 ## 1. Scope and map
 
@@ -42,7 +57,8 @@ simplifying is reported first, as a finding. Lean never beats correct.
 
 ## 2. First, what must be fixed
 
-These go under "Must fix", before any move or refactor:
+These go under "Bugs", before any move or refactor. Bugs change behavior on purpose, so they are
+never described as refactors:
 - **Bug**: a wrong result, a crash, a missed edge case (empty input, zero, negative, the last item,
   rounding, time zones), a caller broken by the code's contract. An empty input that silently
   produces a malformed result (a CSV with no header, an empty page with no error) counts.
@@ -53,6 +69,8 @@ These go under "Must fix", before any move or refactor:
   process repeats, lists that only grow.
 - **Missing test**: risky logic (money, parsing, auth, data writes, a branch a refactor below
   touches) with no test that would fail if it broke. One good test, not coverage.
+  It changes no behavior, so it goes under "Improvements" as its own item, ahead of the refactors
+  that need it.
 
 ## 3. Structure: three tests, then group by cause
 
@@ -145,24 +163,28 @@ Line-level refactors, ranked by what they save. Skip any that a move already cov
 
 ## 5. Check before you propose
 
-- **Behavior is preserved.** For each refactor, name what must stay the same: return values,
-  raised exceptions, side effects and their order, logging, edge cases (empty, None, duplicates),
-  performance class. If anything changes, it is not a refactor; say so or drop it.
-- **Prove it by running, where it is cheap.** "Same behavior because" is a claim, and a claim that
-  sounds right reads the same whether or not it is true. Unless `--no-run` was given, for up to 5
+- **Name the contract.** For each suggestion, write what must stay identical: return values and
+  their types, raised exceptions (type and when), side effects and their order (writes, logs,
+  calls to outside systems), mutation of arguments, edge cases (empty, None, zero, duplicates, the
+  last item), public names, performance class. If anything changes, it is not a
+  behavior-preserving improvement: make it a bug fix (it corrects wrong behavior) or drop it.
+- **Plan the proof.** For each suggestion, name the checks that will finish it in stage 2: the
+  existing tests that reach the changed lines (name them), a pin to add where nothing covers the
+  behavior, a before/after comparison for substantial changes, and whether an independent review
+  is needed (see stage 2, step 5). If you cannot name a check that would fail when the change is
+  wrong, say so under "Uncertainty"; such a change is not recommended.
+- **Pre-check where it is cheap.** "Same behavior because" is a claim, and a claim that sounds
+  right reads the same whether or not it is true. Unless `--no-run` was given, for up to 5
   refactors or move steps that rewrite a pure function's body (merge, simplify flow, stdlib swap,
   reuse of an existing helper), write a **sameness check**: `$PKG/repro/test_same_<n>.py` that
   imports today's function, defines the proposed version inline, and asserts both give the same
-  result or raise the same exception type, on the edge inputs you named (empty, None, zero,
-  negative, duplicates, the last item) plus a few hundred generated ones (`random.Random(0)`).
-  Pick the riskiest first: changed conditions, reordered steps, a swapped library call. Run them
-  all in ONE call: `python3 "${CLAUDE_SKILL_DIR}/scripts/run_repro.py" --source <source root>
-  "$PKG"/repro/test_same_*.py`. A difference means it is not a refactor: drop it, or, when the
-  difference shows today's code is wrong, report that under "Must fix". A setup failure or
-  timeout proves nothing; say "not run" and keep the reasoning. Deletions, moves of whole
-  functions and anything that touches I/O are traced, not run.
-- **Bugs get the same proof as in a review.** A "Must fix" bug in pure logic gets a repro test that
-  fails today (verification.md, "Proof by run"), run in the same call.
+  result or raise the same exception type, on the edge inputs you named plus a few hundred
+  generated ones (`random.Random(0)`). Pick the riskiest first. Run them all in ONE call:
+  `python3 "${CLAUDE_SKILL_DIR}/scripts/run_repro.py" --source <source root> "$PKG"/repro/test_same_*.py`.
+  A difference means it is not behavior-preserving: drop it, or, when the difference shows today's
+  code is wrong, report it as a bug. A setup failure or timeout proves nothing; say "not run".
+- **Bugs get a proof of the wrong behavior.** A bug in pure logic gets a repro test that fails today
+  (verification.md, "Proof by run"), run in the same call. Stage 2 reuses it.
 - **Every caller still works.** Read the call sites of anything whose signature or behavior you
   touch.
 - **Shorter means easier to read.** A one-liner that needs decoding is not shorter. Clever
@@ -175,96 +197,189 @@ Line-level refactors, ranked by what they save. Skip any that a move already cov
 - No taste, no "consider", no rename-only suggestions, nothing a formatter does.
 - **A move is a sequence of safe steps**, each leaving the tests green: add the new shape beside
   the old, switch callers over, delete the old. If you cannot break it into such steps, it is a
-  rewrite; say so and do not offer it under `--apply`.
+  rewrite; say so and do not recommend it.
 - **Obey earlier decisions.** A structure listed in the learnings file as kept on purpose is not
   proposed again unless the reason given there no longer holds.
+- **Recommend** a suggestion (★) only when it is Strong, its contract is clear, and its planned
+  checks would catch a mistake. Bug fixes with a clear repro are recommended. Everything else is
+  listed without the star, with what would settle it.
 
-## 6. Output
+## 6. Stage 1 output: explain, no edits
 
 ```markdown
 ## Refine · <target>
 
 **What this code does:** <two or three plain sentences> · assumed load: <one line>
-**Verdict:** <"Lean already" | "fix 1 first, then move 2, then refactors 3–6">
+**Verdict:** <"Lean already" | "2 recommended: fix 1, then 3; 2 and 4 are optional">
 **Scoreboard:** <N> code lines · <S> special cases · longest function <L> lines
-**After everything below:** about −<N> lines · special cases <S> → <S2> · −<M> dependencies · <k> refactors
+**If all recommended are applied:** about −<N> lines · special cases <S> → <S2> · −<M> dependencies
 
-### Must fix (bugs seen while refactoring)
-**1. Important: <title>** `path:12-18`
-<problem, trigger, fix: same shape as a review finding>
+### Bugs (these change behavior on purpose)
+**1. ★ Important: split() loses cents on uneven totals** `money.py:12-18`
+- **Wrong today:** `split(1000, 3)` returns `[333, 333, 333]`; one cent disappears.
+- **Change:** give the remainder to the first parts.
+- **After the fix:** parts always sum to the total; even splits are unchanged.
+- **Verify by:** `repro/test_F1_split.py` fails today (ran: sum 999), must pass after; existing
+  `tests/test_money.py` stays green.
+- **Uncertainty:** callers that expect equal parts (`payouts.py:40` sums them; fine).
 
-### Moves (structure)
-**2. One fee table instead of per-plan branches** · Strong · −31 lines · special cases −5
-- **Removes:** the `plan == "gold"` branches at `fees.py:14`, `invoice.py:40`, `report.py:22`;
-  the duplicated rate `0.015` (`fees.py:9`, `report.py:7`); the `skip_fee` flag on `charge()`
-- **Now:** <how it works today and what a typical change costs, one or two sentences>
-- **After:** <the new shape in the project's words, and where a typical change lands>
-- **Shape:**
+### Improvements (behavior stays identical)
+**2. ★ One fee table instead of per-plan branches** · move · Strong · −31 lines · special cases −5
+- **Harder today because:** a new plan means editing `fees.py:14`, `invoice.py:40` and
+  `report.py:22`, and the rate `0.015` is copied twice (`fees.py:9`, `report.py:7`).
+- **Change:** one `FEES` table in `fees.py` read by `charge()`, `invoice()` and `report()`; a new
+  plan becomes one row.
+- **Must stay identical:** every plan's amount to the cent, `ValueError` on an unknown plan, the
+  order of the invoice lines.
+- **Verify by:** `tests/test_fees.py`; a pin for `report()` (nothing covers it); before/after
+  comparison of `charge`, `invoice`, `report` on every plan × edge amounts; independent review.
+- **Uncertainty:** none · Shape:
   ```text
   before: charge() ─┬─ if plan == "gold" …     invoice() ── if plan == "gold" …
                     └─ if skip_fee …            report()  ── RATE = 0.015 (copy)
   after:  FEES[plan] ◄── charge(), invoice(), report()
   ```
-- **Steps:** 1) add `FEES` in `fees.py` 2) `charge()` reads it 3) `invoice()`, `report()` read it
-  4) delete `skip_fee` and the copies
-- **Pinned by:** `tests/test_fees.py::test_gold_rate`; nothing covers `report()`: add one test first
-- **Same behavior because:** <what stays identical; callers checked> · proof: ran | traced
+- **Steps:** 1) add `FEES` 2) `charge()` reads it 3) `invoice()`, `report()` read it 4) delete the copies
 
-### Refactors
-**3. Reuse `billing/money.py:split_cents` instead of a second splitter** `payouts/service.py:19-22` · −4 lines
-- **Now:** <what the code does today, one sentence>
-- **Better:** <the change and why it is simpler or safer, one or two sentences>
-- **Same behavior because:** <what stays identical; callers checked> · proof: ran `repro/test_same_3.py` (412 inputs, identical) | traced
+**3. ★ Reuse `billing/money.py:split_cents` instead of a second splitter** `payouts/service.py:19-22` · −4 lines
+- **Harder today because:** two splitters must be kept in step; they already round differently.
+- **Change:** call `split_cents`. **Must stay identical:** the parts for every amount and count, `ZeroDivisionError` on n=0.
+- **Verify by:** pre-checked (ran `repro/test_same_3.py`, 412 inputs, identical); `tests/test_payouts.py`.
+- **Uncertainty:** none
 ```diff
 -    each = amount_cents / n
 -    return [round(each) for _ in range(n)]
 +    return split_cents(amount_cents, n)
 ```
 
+**4. Merge the two import paths** · move · Worth exploring · −40 lines
+- … **Uncertainty:** the CSV path swallows `UnicodeDecodeError` and the JSON path raises it; merging
+  forces a choice. Settle that first.
+
 ### Considered and kept
-- <a structure that looks heavy but earns its place, or a special case that is a real requirement, one line why>
+- `Exporter` base class: two real exporters use it and a third is in `docs/roadmap.md`.
+
+Nothing has been edited. Say "apply 1 and 3", "apply all recommended", or ask about any item.
 ```
 
-Number everything across sections so the user can say "apply 2 and 4". Order refactors by lines
-saved and risk: big safe deletions first. A refactor that a move makes pointless is not listed
-separately. At most 15 refactors; say how many smaller ones you left. The "Shape" sketch is
-plain text, 2 to 6 lines; skip it when a sentence says it. A move's patch may be a sketch of the
-new definition plus one switched caller rather than the full diff.
+Number everything across sections so the user can say "apply 2 and 4". Order: bugs, then moves,
+then refactors by lines saved and risk (big safe deletions first). A refactor that a move makes
+pointless is not listed separately. At most 15 refactors; say how many smaller ones you left.
+Keep each item to its five lines; a patch only when it is under ~8 lines, a "Shape" sketch only
+when a sentence won't do. Then stop: stage 1 never edits a file.
 
-## 7. `--apply`
+## 7. Stage 2: apply and verify
 
-Only with `--apply`, or when the user asks ("apply 2 and 4"). `--run` pre-approves running tests;
-without it, ask once before the first run.
+Starts when the user picks ("apply 2 and 4", "apply all recommended", "apply 3 but keep the
+wrapper"), or at once when `--apply` was given (then: every ★ improvement, no bug fixes; bug fixes
+need the user to name them or say "all recommended" after seeing the list). The choice authorizes
+the edits and every check needed to finish them: run tests, write pins, run comparisons, start
+reviewers. Ask nothing more. Never commit, push, stage or touch the index; delete files with `rm`.
 
-1. **Baseline.** Run the tests that cover the target before touching anything. Tests that already
-   fail are reported and are not yours to fix. No tests at all: say so, and apply only refactors
-   whose behavior you can show from the code alone (deletions of unreferenced code, stdlib
-   swaps); leave moves as proposals.
-2. **Pin before you move.** Where a move or a risky refactor touches behavior no test covers,
-   first write one small test that records what the code does today (inputs through the public
-   entry point, exact outputs and errors) and see it pass. It stays in the diff.
-   **A pin you have never seen fail proves nothing.** Right after it passes, break the pinned code
-   once (flip one condition or change one returned value), run the pin, see it fail, then undo the
-   break and confirm the file is back byte for byte (`git diff --stat` shows only your pin). A pin
-   that still passes on broken code doesn't reach the behavior: fix the pin, or don't apply the
-   move. Do the same for an existing test you rely on as the only cover for a move.
-   Sameness checks from the report run again after each step they cover, with the proposed
-   version replaced by an import of the now-changed code and today's version pasted inline.
-3. **One step at a time**, in report order, a move as its listed steps. After each, run the
-   narrowest test that covers it; if it fails and one more try doesn't fix it, revert that step
-   and everything of its move already applied, and go on.
-4. **Measure.** Run `python3 "${CLAUDE_SKILL_DIR}/scripts/refine_map.py" --compare "$PKG/refine-before.json"`
-   (it re-measures the same files) and put its table in the summary.
-5. **Look once more.** Read the new map's leads for the files you changed. Apply what the moves
-   newly exposed (a wrapper that now only forwards, a parameter nobody passes) under the same
-   rules. One extra round, not a loop; list what remains.
+Set up once: `J="$PKG/refine"` and `A="python3 ${CLAUDE_SKILL_DIR}/scripts/refine_apply.py"`.
 
-Never apply a change whose behavior you couldn't show is preserved. "Must fix" items change
-behavior, so `--apply` alone leaves them as reported; fix one only when the user names it
-("apply 1") or through `/rk:fix`, and say which were left. Finish with the scoreboard table, the
-diff stat, tests run and their results, the pins seen failing on a broken variant, what was reverted and why, the public names that no
-longer exist (code outside this repository may import them), and what you left. Never commit,
-push or touch the index: delete files with `rm`, not `git rm`.
+**Order:** bug fixes first, then take the equivalence baseline, then the improvements in report
+order (a move as its listed steps).
+
+### For every chosen change
+
+1. **Baseline.** Before any edit, run the existing tests that reach all the chosen changes, in one
+   run, and record the result. Tests that already fail are pre-existing: reported, not yours to
+   fix, and never evidence for a change. Then, after any bug fixes are verified:
+   `$A baseline --root <repo> --journal "$J"` (a copy of the code as it was, for comparisons).
+2. **Pin what nothing covers.** Where the contract you named has no test that would fail if it
+   broke, add a focused characterization test before editing, through the public interface:
+   return values, exceptions (type and message), files written (use a temp folder), outside effects
+   (patch the client, clock or env at its boundary and record the calls), log lines. See it pass on
+   today's code. **A pin you have never seen fail proves nothing**: break the pinned code once (flip
+   one condition, change one returned value), see the pin fail, undo the break and confirm the file
+   is back byte for byte. A pin that still passes on broken code does not reach the behavior: fix it
+   or don't apply the change. Same for an existing test you rely on as the only cover. Pins stay in
+   the diff, in the project's test style and folder.
+3. **Make the smallest coherent change.** `$A begin --root <repo> --journal "$J" <n> <files…>`, edit,
+   then `$A end --root <repo> --journal "$J" <n> [new files…]`. Touch only what this item needs:
+   no unrelated cleanup, renames or reformatting, even on lines next to it. If the change turned out
+   bigger than described, or no simpler than before, it fails "useful improvement": undo it.
+4. **Verify equivalence.** Run the narrowest tests that reach the changed lines, plus its pins and
+   any sameness check from stage 1 (with the proposed version now imported from the changed code,
+   and today's pasted inline). For a **substantial change** (a move or move step, a rewritten
+   function body over ~10 lines, changed control flow, merged paths, anything near exceptions, I/O
+   or ordering), also run the old and new code on the same inputs: write
+   `$J/cases_<n>.py` with a `cases()` generator over the public entry points that reach the change
+   (edge inputs from the contract plus a few hundred generated with `random.Random(0)`; make sure
+   every branch you changed is hit), and run
+   `python3 "${CLAUDE_SKILL_DIR}/scripts/compare_impl.py" --before "$J/baseline/<import root>" --after <repo>/<import root> "$J/cases_<n>.py"`.
+   It compares results, exceptions, argument mutation, files written, stdout/stderr and logs. Any
+   difference fails the change. A setup failure, a timeout or blocked network proves nothing.
+5. **Challenge risky changes independently.** A change needs a fresh reviewer when it is a move or
+   move step, removes or changes a public name or signature, merges code paths, touches exception
+   handling, I/O, ordering, concurrency or caching, or changes more than ~30 lines. Don't wait for
+   it: go on to the next change, and once every chosen change has been through steps 2-4, launch
+   one `rk:change-checker` subagent per such change in ONE message, each with `PKG`, `SOURCE`,
+   `BASELINE` (`$J/baseline`), `N`, `PATCH` (`$J/<n>/change.patch`), the item's text from the report,
+   the evidence so far (commands and their output), `COMPARE_SCRIPT` and `RUN_SCRIPT`. Never pass
+   your opinion of the change. `breaks` fails the change. `unsure` must be closed (run the check it
+   names) or the change cannot be marked verified. Without subagents, re-read the patch yourself
+   against the checklist in `agents/change-checker.md` and say "review ran inline".
+6. **Validate the combined result.** After all accepted edits, run the broader checks once: the
+   test suite for the touched packages and for every module that imports them (the whole suite
+   when it is fast), plus the checkers the project's CI runs on these files (ruff, mypy or pyright
+   when configured and installed), plus an import of every touched module. Compare with the
+   baseline: only new failures count. A new failure means changes interact: undo the most recent
+   change on the failing path (`$A undo`), rerun, and repeat at most once per chosen change.
+
+### A bug fix is proven differently
+
+Show the wrong behavior before the fix and the intended behavior after: the repro test from stage 1
+(or a new one) must fail on today's code with the wrong value, then pass after the fix, and the
+existing tests must not gain new failures. Report it as "Behavior changed on purpose: <old> →
+<new>", never as "unchanged behavior". A fix whose repro never failed fixed nothing you can show.
+
+### When verification fails
+
+- **Bounded correction.** One more attempt at the change itself (never at the test, the pin or the
+  comparison cases, unless they were demonstrably wrong about today's behavior; say so). Then
+  re-run the same checks.
+- **Undo only your own change.** Still failing: `$A undo --root <repo> --journal "$J" <n>`. It
+  restores exactly what that change touched and refuses if a later change edited the same lines
+  (undo that one first). Never `git checkout`, `git stash` or `git restore`: the user may have
+  uncommitted work in the same files. Say what was learned and what remains unresolved.
+- **Verification blocked.** A check that cannot run (a missing dependency, an import that fails on
+  something absent, a service, database or network that isn't there, no test runner, a timeout)
+  is "verification blocked: <what is missing>", never "verified", and never a reason to skip to
+  "verified" on weaker evidence. The edit stays applied so the user can run the check where it
+  works; give the exact command and the undo command. If the only evidence possible is a reading of
+  the code, say so in the same words.
+
+### Finish
+
+Run `python3 "${CLAUDE_SKILL_DIR}/scripts/refine_map.py" --compare "$PKG/refine-before.json"` and
+`$A status --journal "$J"`, then answer with the table and only these few lines under it:
+
+```markdown
+## Refine applied · <target>
+
+| Change | Benefit | Verification | Result |
+|---|---|---|---|
+| 1. Give split()'s remainder to the first parts | Payouts sum to the total | Repro failed before (999), passes after; existing tests | Fixed and verified (behavior changed on purpose) |
+| 2. Consolidate duplicated validation | One place to update the rule | Existing tests + boundary-input comparison (412 cases identical) + independent review | Applied and verified |
+| 3. Remove forwarding wrapper | Fewer calls to trace | Caller checks + public-interface tests | Applied and verified |
+| 4. Merge two processing paths | Potentially simpler ownership | Comparison found different exception behavior on bad UTF-8 | Left unchanged |
+| 5. Use the stdlib CSV writer | −12 lines | Tests need `psycopg`, not installed | Applied, verification blocked |
+
+**Combined:** <suite run, result vs baseline> · pre-existing failures: <list or none>
+**Pins added:** `tests/test_report_pin.py` (seen failing on a broken variant)
+**Scoreboard:** <lines before → after, special cases before → after> · diff stat: <files, +/->
+**No longer exist:** <public names removed; code outside this repo may import them>
+**To undo one change:** `python3 <skill>/scripts/refine_apply.py undo --root . --journal <J> <n>`
+```
+
+Results are one of: **Applied and verified** · **Fixed and verified** (bug fixes, behavior changed
+on purpose) · **Applied, verification blocked** (and what is missing) · **Undone** (what failed,
+after the correction attempt) · **Left unchanged** (what was discovered before editing, or the
+change was no simpler). The Verification cell names the checks that actually ran, not the ones
+planned. "Verified" means the acceptance rule holds: a useful improvement, a preserved contract,
+and evidence that reached the changed lines.
 
 ## 8. Optional cleanups (flags; never on by default, never asked about)
 
@@ -275,7 +390,7 @@ push or touch the index: delete files with `rm`, not `git rm`.
 - **`--tests`**: also review the tests that cover the target. Flag a test that cannot fail
   (asserts nothing, asserts a mock was called the way the test told it to), a test that repeats
   the implementation line for line, and a test tied to internals a refactor would break without
-  any behavior changing (rewrite it against behavior). With `--apply`, test changes go last,
+  any behavior changing (rewrite it against behavior). When applied, test changes go last,
   after the code is green, and no test is deleted in the same step as the code it covers.
 
 ## 9. When someone rejects a suggestion

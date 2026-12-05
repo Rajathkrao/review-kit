@@ -97,7 +97,7 @@ otherwise a different Claude model.
 | `/rk:pr <number\|url>` | Deep review of a GitHub PR, judges its existing comments, `--post` to publish after you approve |
 | `/rk:spec [target]` | Requirement-by-requirement check against the ADR / spec / plan |
 | `/rk:arch [target]` | Design, boundaries, contracts, types, and whether the approach is right |
-| `/rk:refine [file\|folder\|target]` | Make code smaller and easier to change. Up to three structural moves that each remove several problems, then line-level refactors (delete, reuse, stdlib, merge copies, flatten logic) with patches and lines saved. Measured before and after; `--apply` makes the edits and tests each step |
+| `/rk:refine [file\|folder\|target]` | Make code smaller and easier to change, in two stages. First a numbered list (bugs apart from behavior-preserving moves and refactors), each with what stays identical and how it will be verified; no edits. Then "apply 2 and 4": each change is pinned, made, compared old vs new, independently reviewed when risky, and reported in a Change / Benefit / Verification / Result table |
 | `/rk:explain [file\|folder\|target]` | Understand code: an HTML page with architecture and sequence diagrams, a Python module map, reading order and a step-by-step tour. No bug hunt |
 | `/rk:test [target]` | Finds and runs the tests that cover the change (asks first), mutation-checks them |
 | `/rk:fix [numbers]` | Applies the findings you pick (default: every Critical and Important): failing test first, smallest fix, closest tests run, reverted if it breaks something |
@@ -185,10 +185,35 @@ standard library already does, which abstraction has one implementation, which n
 should merge. Each has a patch, the lines it saves and why behavior stays the same (callers
 checked). Bugs it notices come first.
 
-**`--apply`** (or "apply 2 and 4") runs the covering tests first as a baseline, writes a small
-test that pins today's behavior where a move touches untested code, makes the edits one step at a
-time with the closest test after each (reverting what breaks), then prints the scoreboard before
-and after and looks once more for what the moves exposed.
+**Two stages: explain, then apply with proof.** Stage 1 never edits. Every numbered item says
+what makes the code harder to maintain, what would change and why that helps, what behavior must
+stay identical, how it will be verified, and any uncertainty. Bugs are listed apart, because
+fixing one changes behavior on purpose. The strongest items carry a ★, so "apply all recommended"
+works as well as "apply 2 and 4".
+
+Picking items authorizes the edits and the checks, with no more questions. For each one refine
+runs the covering tests as a baseline (pre-existing failures are recorded, never counted as
+evidence), adds a characterization test through the public interface where nothing pins the
+behavior and sees it fail on a broken variant, makes the smallest change, and runs the old and new
+code on the same edge and generated inputs (`scripts/compare_impl.py`: results, exceptions,
+argument mutation, files written, output and logs, in a sandbox). Moves, signature changes, merged
+paths and anything near exceptions or I/O also get a fresh `rk:change-checker` reviewer that reads
+the actual patch and callers and tries to find a difference. After all edits, one combined run
+checks that the changes don't interact. A bug fix is proven by its repro failing before and
+passing after, and is never called "unchanged behavior". A check that fails gets one correction
+attempt, then only that change is undone (`scripts/refine_apply.py`, exact and refusing if a
+later change overlaps; never `git checkout`). A check that can't run (missing dependency, no
+database) is "verification blocked", never "verified". The answer is one table:
+
+| Change | Benefit | Verification | Result |
+|---|---|---|---|
+| Consolidate duplicated validation | One place to update the rule | Existing tests + boundary-input comparison | Applied and verified |
+| Remove forwarding wrapper | Fewer calls to trace | Caller checks + public-interface tests | Applied and verified |
+| Merge two processing paths | Potentially simpler ownership | Different exception behavior discovered | Left unchanged |
+
+The rule for "verified": a useful improvement, a preserved contract and evidence that reached the
+changed lines. Passing tests alone don't establish all three; neither does removing lines.
+`--apply` skips the pause and applies every ★ improvement (not bug fixes).
 
 **Flags.** `--for "add a third payment provider"` ranks everything by how much it eases the change
 you are about to make; without it, code that changes often ranks first. `--comments` also removes

@@ -2,7 +2,7 @@
 name: review-kit
 description: >-
   Fast, purpose-aware code review with modes review (auto depth), quick, deep (parallel adversarial
-  lenses), pr, spec, arch, refine (structural moves plus simplify/reuse refactors, measured before and after, optional --apply), explain
+  lenses), pr, spec, arch, refine (stage 1 explains numbered moves and refactors with no edits; stage 2 applies the chosen ones and verifies each), explain
   (HTML walkthrough with architecture and sequence diagrams), test and full. Use when the user invokes $review-kit, runs any /rk:
   command, or asks for a review-kit review of a diff, branch, commit range, path or GitHub pull
   request. Checks the change against its stated purpose, verifies every finding against the code,
@@ -36,7 +36,7 @@ In Codex, read `references/codex.md` first. Invoke as `$review-kit <mode> [targe
 | `--no-run` | do not run repro tests either (they run by default: small, sandboxed, under `PKG`) | off |
 | `--all` | also show minor findings | off |
 | `--quick` | in pr mode, quick depth instead of deep | off |
-| `--apply` | in refine mode, make the changes (baseline tests, a pinning test where none exists, tests after each step) | off |
+| `--apply` | in refine mode, go straight to stage 2 with every recommended improvement (bug fixes still need the user to name them) | off: stage 1 only, then the user picks |
 | `--for "<next change>"` | in refine mode, rank everything by how much it eases that change | rank by where change keeps landing |
 | `--comments` / `--tests` | in refine mode, also clean up comments that repeat the code / tests that cannot fail | off |
 
@@ -112,13 +112,19 @@ When the HTML walkthrough is on, also launch one `rk:walkthrough-writer` in that
 and the source root: it writes `$PKG/explainer.json` while the lenses hunt.
 If you cannot spawn subagents, run the lenses yourself in sequence and say "lenses ran inline".
 
-**Refine.** Read `references/refine.md` and follow it: start from the structure map the context
-command printed, run its three structure tests (what changes together, what survives deletion,
-which special cases are real), group the problems into at most three structural moves, then list
-the line-level refactors (delete, reuse, merge, simplify), each with a patch and the lines it
-saves. Bugs you notice come first, as findings. Its report format is in refine.md. With
-`--apply` (or "apply 2 and 4"), it is the one mode allowed to edit files: baseline tests first,
-one step at a time with the closest test after each, then the scoreboard before and after.
+**Refine.** Read `references/refine.md` and follow it. **Stage 1 (explain, no edits):** start from
+the structure map the context command printed, run its three structure tests, group the problems
+into at most three moves, then the line-level refactors; bugs come first and are kept apart from
+behavior-preserving improvements. Each numbered item says what makes the code harder to maintain,
+what would change and why, what must stay identical, how it will be verified, and any uncertainty;
+structures that earn their place are listed as kept. Then stop. **Stage 2** starts when the user
+picks ("apply 2 and 4", "apply all recommended") or with `--apply`: that choice authorizes the edits
+and every check, with no more questions. Each change is finished only with evidence (baseline,
+pins seen failing, smallest change, before/after comparison via `scripts/compare_impl.py`, an
+`rk:change-checker` subagent for risky changes, combined validation), undone exactly with
+`scripts/refine_apply.py` when it fails, and "verification blocked" when a check cannot run. The
+answer is the Change / Benefit / Verification / Result table. It is the one mode (with fix) allowed
+to edit files.
 
 ## 3. Verify (no disproof, no drop)
 
@@ -194,7 +200,7 @@ End with a table: finding, files changed, test command and result. Never commit,
 - **Severity is impact; confidence is certainty.** A rare trigger lowers neither below what the
   code supports; see verification.md.
 - **Say what you did not check**: lenses not run, tests not run, requirements you couldn't verify.
-- **Read-only** (except refine `--apply` and fix mode). Never edit files, move HEAD
+- **Read-only** (except refine's stage 2 and fix mode; picking items there also approves running the tests they need). Never edit files, move HEAD
   or change the index. Repro tests and test output go under `PKG` only. Repros run by default
   through `run_repro.py` (sandboxed: temp working folder, outside network refused, 20 s limit);
   `--no-run` turns them off. The project's own tests run only with `--run` or after the user
