@@ -10,7 +10,8 @@ the mode never produces it (e.g. no "Existing PR comments" outside pr mode).
 **What this change does:** <two sentences in plain words, for someone new to this code>
 **Checked against:** <purpose source, e.g. docs/adr/0007-export-limits.md, or "inferred from commits"> · <n> requirements: ✅ <met> ❌ <missing> ⚠️ <cannot verify>
 **Execution:** completed | partial | failed | nothing-to-review · <reviewed commit short SHA> · <seconds or "lenses: …"> · rk v<version from the context block>
-**Verification:** <`pytest tests/test_x.py` → 14 passed, 1 failed> | <repro: `python repro/f2.py` → sum 999> | tests not run (<why>)
+**Verification:** <`pytest tests/test_x.py` → 14 passed, 1 failed> · <repros: 3 run, 2 showed the bug, 1 cleared a candidate> | repros not run (<why>)
+**Safe because:** <the one fact the change is safe because of> · <ran: `python3 repro/test_safe.py` → passed | traced: `cache.py:41` | unproven>   (verdict ship, or with only minor findings)
 
 ### Findings
 
@@ -20,8 +21,8 @@ the mode never produces it (e.g. no "Existing PR comments" outside pr mode).
 **Trigger:** <the smallest concrete input or sequence that causes it, with real values>
 **Impact:** <what it costs: money, data, security, users affected, and whether it is silent>
 **Fix:** <concrete change; short code sketch if it helps>
-**Test:** <the test that fails today and passes after the fix, one line>
-<sub>confidence 92 · adversarial, correctness · source-verified · M2</sub>
+**Test:** <run-proven: `repro/test_F1_split.py` failed today: `split(1000, 3)` → sum 999 (copy it into the tests) | the test to write, one line>
+<sub>confidence 92 · adversarial, correctness · proof: ran (or traced) · M2</sub>
 
 **2. Important: <title>**
 ...
@@ -40,7 +41,7 @@ the mode never produces it (e.g. no "Existing PR comments" outside pr mode).
 | 1 | "Use a Set here" (alice) | Valid, unaddressed | O(n²) on 10k rows, line 61 |
 
 ### Dismissed
-- <title> — <the disproof, with file:line>  (one line each; the reader can overrule)
+- <title> — <the disproof, with file:line, or "repro passed: `<command>` → <output>">  (one line each; the reader can overrule)
 
 ### Not reported / not checked
 <k> minor hidden (`--all`) · Not checked: <lenses not run, tests not run, unreachable services>
@@ -127,6 +128,6 @@ Reports and HTML must display execution state and the reviewed commit/context.
 Only completed reviews may say "No issues found" or be submitted to a PR.
 For partial/failed/empty-scope runs, say the result is inconclusive and list the
 missing checks; never convert missing evidence into approval. Findings display
-`source-verified` or `test-reproduced`. A test-reproduced
-finding includes its command, observed result and exit status. The final JSON
+their proof: `traced` (`source-verified`) or `ran` (`test-reproduced`). A ran
+finding includes its command, observed result, exit status and the repro file. The final JSON
 contract and migration rules are in `verification.md`.

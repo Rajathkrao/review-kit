@@ -23,8 +23,8 @@ SEV_LABEL = {"critical": "Critical", "important": "Important", "minor": "Minor"}
 VERDICT = {"dont-ship": "Don't ship yet", "ship-after-fixes": "Ship after fixes", "ship": "Ready to ship"}
 KIND_LABEL = {"request": "Request", "data": "Data", "logic": "Logic", "ui": "UI", "job": "Background job",
               "config": "Config", "test": "Test", "external": "External call"}
-STATUS_TEXT = {"source-verified": "confirmed by reading the code",
-               "test-reproduced": "reproduced by a test",
+STATUS_TEXT = {"source-verified": "traced in the code",
+               "test-reproduced": "shown by running a repro",
                "unverified": "not yet confirmed"}
 
 
@@ -334,6 +334,8 @@ h1{font:700 clamp(28px,3.6vw,40px)/1.12 var(--sans);letter-spacing:-.025em;margi
 .hero-crit .v-label{color:var(--crit)}.hero-imp .v-label{color:var(--imp)}.hero-ok .v-label{color:var(--ok)}
 .v-tally{font-size:13.5px;color:var(--soft);font-weight:500}.v-tally a{color:var(--soft)}
 .v-why{font-size:16px;line-height:1.65;margin:10px 0 0;max-width:80ch}
+.v-safe{font-size:14px;line-height:1.6;margin:8px 0 0;max-width:80ch}.v-proof{display:inline-block;margin-left:6px;padding:0 8px;border-radius:999px;font-size:12px;border:1px solid var(--faint)}
+.v-proof.ran{border-color:var(--ok);color:var(--ok)}.v-proof.unproven{border-color:var(--imp);color:var(--imp)}.v-ev{display:block;color:var(--soft);font-size:13px}
 .hero .toolbar{margin:0;padding:12px 26px;border-top:1px solid var(--rule);background:var(--sunk)}
 table.glance{width:100%;border-collapse:collapse;font-size:14.5px}
 table.glance td{padding:14px 12px;border-top:1px solid var(--rule);vertical-align:top}
@@ -805,7 +807,12 @@ def render(pkg: Path):
             ev_bits.append(f"Found by {e(f['found_by'])}.")
         if f.get("contract_ref"):
             ev_bits.append(f"Breaks requirement {e(f['contract_ref'])}.")
-        evidence = f'<div class="evidence"><p>{" ".join(ev_bits)}</p><p>Evidence: {inline_md(f.get("evidence"))}</p></div>'
+        run = f.get("test_evidence") or {}
+        ran = ""
+        if f.get("evidence_status") == "test-reproduced" and run.get("command"):
+            ran = (f'<p>Ran <code>{e(run["command"])}</code> (exit {e(run.get("exit_code"))}): {e(run.get("observed"))}'
+                   + (f' · repro test: <code>{e(run["repro"])}</code>' if run.get("repro") else "") + '</p>')
+        evidence = f'<div class="evidence"><p>{" ".join(ev_bits)}</p><p>Evidence: {inline_md(f.get("evidence"))}</p>{ran}</div>'
         where = f'{f.get("file")}:{ls}{("-" + str(le)) if le != ls else ""}'
         prompt_bits = [f'{f["id"]} ({sev}): {f.get("title", "")}', f"Where: {where}", f'Problem: {what or ""}']
         if scenario:
@@ -967,11 +974,18 @@ def render(pkg: Path):
         if fx.get("dropped"):
             extra.append(f'<a href="#dropped">{len(fx["dropped"])} dismissed</a>')
         table = f'<table class="glance"><tbody>{rows}</tbody></table>' if rows else ""
+        safe = fx.get("safe_because") or {}
+        safe_html = ""
+        if safe.get("fact"):
+            proof = {"ran": "proven by a run", "traced": "traced in the code", "unproven": "not proven"}.get(safe.get("proof"), safe.get("proof") or "")
+            safe_html = (f'<p class="v-safe"><b>Safe because:</b> {inline_md(safe["fact"])} <span class="v-proof {e(safe.get("proof") or "")}">{e(proof)}</span>'
+                         + (f'<span class="v-ev">{inline_md(safe["evidence"])}</span>' if safe.get("evidence") else "") + '</p>')
         hero = f'''
     <section class="hero hero-{verdict_cls}" id="verdict" aria-label="Verdict">
       <div class="hero-top">
         <div class="hero-head"><span class="v-icon" aria-hidden="true">{ {"crit": "!", "imp": "!", "ok": "✓"}.get(verdict_cls, "?") }</span><span class="v-label">{e(verdict_txt)}</span><span class="v-tally">{e(tally)}{(" · " + " · ".join(extra)) if extra else ""}</span></div>
         <p class="v-why">{inline_md(fx.get("summary", ""))}</p>
+        {safe_html}
       </div>
       {tools}
       {table}

@@ -10,7 +10,8 @@ and dismissing something real. The second is worse, because the reader trusts th
 the bug. You did not write these candidates and have no stake in them.
 
 Your prompt gives you `PKG`, `VERIFICATION_FILE`, `SOURCE`, the candidates JSON, the contract text,
-and `RUN_ALLOWED` (`yes` / `no`). With the HTML walkthrough on it also gives `HTML=yes`, `K`
+`RUN_ALLOWED` (`yes` / `no`: repro tests), `RUN_TESTS` (`yes` / `no`: the project's own tests) and
+`RUN_SCRIPT` (path of `run_repro.py`). With the HTML walkthrough on it also gives `HTML=yes`, `K`
 (your group number) and `EXPLAINER_FILE`.
 
 ## How to work (batch independent reads in one message)
@@ -24,8 +25,13 @@ and `RUN_ALLOWED` (`yes` / `no`). With the HTML walkthrough on it also gives `HT
    `body` and `recommendation` unless they are wrong or vague; then rewrite them in one or two
    sentences. Output is time the user waits: no essays. If re-reading shows the real problem is different from the
    lens's description, report the real problem in its place.
-4. If `RUN_ALLOWED` is `yes` and a pure-logic candidate is contested, write a tiny repro under
-   `PKG/repro/` and run it (never a full suite, never real services). Quote the output.
+4. If `RUN_ALLOWED` is `yes`, follow "Proof by run" in `VERIFICATION_FILE`: for each contested
+   Critical or Important candidate in pure logic, write `PKG/repro/test_<id>_<slug>.py` (pytest
+   style, asserting the correct behavior with the trigger's values), then run them all in ONE call:
+   `python3 RUN_SCRIPT --source SOURCE PKG/repro/test_<id>*.py` (only your group's ids). Relabel
+   from the output and put it in `test_evidence`. A test cited as a disproof must have been run
+   (one named unit test is fine; anything needing services only with `RUN_TESTS=yes`). Never a
+   full suite, never real services.
 5. Merge candidates with the same root cause at the same location. Keep each candidate's `id`
    (the lower one when merging) in your output.
 6. If `HTML=yes`: you already hold the code, so write the walkthrough entry for every candidate
@@ -38,14 +44,16 @@ Final message: one JSON object, nothing else:
 ```json
 {"confirmed": [{"id": "F1", "title": "", "file": "", "line_start": 0, "line_end": 0, "severity": "important",
    "trigger": "", "body": "", "evidence": "", "recommendation": "", "confidence": 90,
-   "lenses": [""], "evidence_status": "source-verified", "contract_ref": ""}],
- "plausible": [{"id": "F2", "title": "", "file": "", "line_start": 0, "severity": "", "check": "the one fact that decides it", "confidence": 60}],
- "refuted": [{"title": "", "reason": "the disproof, with file:line"}]}
+   "lenses": [""], "evidence_status": "source-verified | test-reproduced", "contract_ref": "",
+   "test_evidence": {"command": "", "exit_code": 1, "observed": "", "setup_succeeded": true,
+     "target_exercised": true, "repro": "PKG/repro/test_F1_x.py"}}],
+ "plausible": [{"id": "F2", "title": "", "file": "", "line_start": 0, "severity": "", "check": "the one fact that decides it", "confidence": 60, "repro": "inconclusive: why, if one ran"}],
+ "refuted": [{"title": "", "reason": "the disproof, with file:line or the repro command and output"}]}
 ```
 
 ## Hard rules
 
-- Read-only on the repository. The only files you may write are repro scripts under `PKG/repro/`
+- Read-only on the repository. The only files you may write are repro tests under `PKG/repro/`
   and, with `HTML=yes`, `PKG/problems-<K>.json`.
 - Do not spawn subagents. Do not add unrelated findings of your own.
 - Rarity is never a disproof. Uncertainty is `plausible`, not `refuted`.
