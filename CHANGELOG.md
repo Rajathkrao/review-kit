@@ -3,6 +3,30 @@
 Claude Code picks up a new release only when `version` in `.claude-plugin/plugin.json` goes up.
 Compare the top entry here with the `rk v…` on a report's Execution line, or with `/plugin` → Installed.
 
+## 1.9.0 · 2026-12-05
+Refine becomes two stages: explain, then apply with proof.
+- **Stage 1 explains, no edits.** Each numbered item says what makes the code harder to maintain,
+  what would change and why, what must stay identical, how it will be verified, and any
+  uncertainty. Bugs are listed apart from behavior-preserving improvements; recommended items carry
+  a ★ so "apply all recommended" works; structures that earn their place are listed as kept.
+- **Stage 2 applies what you pick** ("apply 2 and 4") without more questions, and finishes a change
+  only with evidence: baseline tests (pre-existing failures recorded), characterization pins seen
+  failing on a broken variant, the smallest coherent change, old-vs-new comparison on the same
+  inputs for substantial changes, a fresh reviewer for risky ones, and one combined validation
+  after all edits. Bug fixes are proven by a repro failing before and passing after.
+- New `scripts/compare_impl.py`: runs a `cases()` file against a baseline copy and the changed code,
+  each in a sandbox, and compares results, exceptions, argument mutation, files written,
+  stdout/stderr and logs; flags a large slowdown.
+- New `scripts/refine_apply.py`: baseline copy, a begin/end record per change, and exact undo of one
+  change (reverse patch when a later change shares the file; refuses on overlap; never git checkout).
+- New `rk:change-checker` agent: reads one applied change's patch, callers and evidence, and tries
+  to find a behavior difference (`holds`, `breaks` with the input, or `unsure` with the open question).
+- Failed checks get one correction attempt, then only that change is undone. A check that cannot
+  run is "verification blocked", never "verified". The answer is a Change / Benefit / Verification /
+  Result table.
+- `--apply` now means "skip the pause and apply every recommended improvement" (bug fixes still need
+  to be named). `--run` is no longer needed in refine: picking items approves the tests.
+
 ## 1.8.0 · 2026-12-05
 Proof by run, after studying how pstack (cursor/plugins) verifies agent work.
 - Findings now say how far their proof got: traced in the code, or shown by running a repro.

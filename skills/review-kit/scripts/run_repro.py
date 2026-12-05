@@ -31,11 +31,9 @@ from pathlib import Path
 MARK = "@@rk-repro@@"
 
 
-def child(path, source):
-    """Runs inside the sandboxed interpreter: import the file, run its tests, print JSON."""
-    import importlib.util
+def block_network():
+    """Refuse socket connections to anything but localhost. Returns the list of refused hosts."""
     import socket
-    import traceback
 
     blocked = []
     local = ("localhost", "127.0.0.1", "::1", "")
@@ -53,6 +51,24 @@ def child(path, source):
     socket.getaddrinfo = lambda host, *a, **k: (guard((host,)), real_gai(host, *a, **k))[1]
     socket.socket.connect = lambda self, addr: (guard(addr), real_connect(self, addr))[1]
     socket.socket.connect_ex = lambda self, addr: (guard(addr), real_connect_ex(self, addr))[1]
+    return blocked
+
+
+def sandbox_env():
+    """Environment for a sandboxed child: no PYTHONPATH, fixed hash seed, proxies pointed at a dead port."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSTARTUP")}
+    env.update(PYTHONDONTWRITEBYTECODE="1", NO_PROXY="*", PYTHONHASHSEED="0")
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        env[k] = "http://127.0.0.1:9"  # a dead local port: HTTP clients fail fast
+    return env
+
+
+def child(path, source):
+    """Runs inside the sandboxed interpreter: import the file, run its tests, print JSON."""
+    import importlib.util
+    import traceback
+
+    blocked = block_network()
     sys.path[:0] = [source, str(Path(path).parent)]
     result = {"tests": [], "setup_succeeded": True, "blocked_hosts": blocked}
     try:
@@ -97,10 +113,7 @@ def run_one(path, source, timeout):
     py = interpreter(source)
     cmd = [py, str(Path(__file__).resolve()), "--child", path, "--source", source]
     shown = f"python3 {shlex.quote(os.path.relpath(path))}"
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSTARTUP")}
-    env.update(PYTHONDONTWRITEBYTECODE="1", NO_PROXY="*", PYTHONHASHSEED="0")
-    for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
-        env[k] = "http://127.0.0.1:9"  # a dead local port: HTTP clients fail fast
+    env = sandbox_env()
     start = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="rk-repro-") as cwd:
         try:

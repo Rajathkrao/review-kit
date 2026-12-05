@@ -1,6 +1,6 @@
 ---
-description: "Refine: make code smaller, clearer and easier to change. Structural moves plus line-level refactors, measured before and after. Point it at a file, folder, branch or PR; --apply makes the edits"
-argument-hint: '[file|folder|target] [--apply] [--run] [--no-run] [--for "next change"] [--comments] [--tests]'
+description: "Refine: make code smaller, clearer and easier to change. First a numbered list of moves and refactors, each with what stays identical and how it will be verified (no edits); then say \"apply 2 and 4\" and each change is applied and proven. Point it at a file, folder, branch or PR"
+argument-hint: '[file|folder|target] [--apply] [--no-run] [--for "next change"] [--comments] [--tests]'
 ---
 
 Load the `rk:review-kit` skill with the Skill tool and run it in **refine** mode.
