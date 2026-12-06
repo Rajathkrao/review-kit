@@ -202,8 +202,9 @@ the actual patch and callers and tries to find a difference. After all edits, on
 checks that the changes don't interact. A bug fix is proven by its repro failing before and
 passing after, and is never called "unchanged behavior". A check that fails gets one correction
 attempt, then only that change is undone (`scripts/refine_apply.py`, exact and refusing if a
-later change overlaps; never `git checkout`). A check that can't run (missing dependency, no
-database) is "verification blocked", never "verified". The answer is one table:
+later change overlaps or an interrupted change can't be told apart from later edits; never
+`git checkout`). A check that can't run (missing dependency, no database, network the comparison
+had to block) is "verification blocked", never "verified". The answer is one table:
 
 | Change | Benefit | Verification | Result |
 |---|---|---|---|

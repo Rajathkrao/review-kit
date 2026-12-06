@@ -52,6 +52,17 @@ CASES = textwrap.dedent('''\
         yield "shop.core:export", ([],), {"name": "x.csv"}
 ''')
 
+KINDS_HEADER = 'import enum\n\nclass Color(enum.IntEnum):\n    RED = 1\n\n'
+KINDS = '''\
+    def flag(): return True
+    def nested(): return {"ok": [True, (False,)], "n": 1}
+    def num(): return 1.0
+    def whole(): return 1
+    def color(): return Color.RED
+    def keys(): return {True: "a"}
+    def members(): return {1, 2}
+'''
+
 
 def sh(*args, cwd=None):
     proc = subprocess.run([sys.executable, *map(str, args)], capture_output=True, text=True, cwd=cwd, timeout=60)
@@ -91,6 +102,7 @@ class Compare(unittest.TestCase):
     return s''', '    return sum(prices)')
         code, summary, _ = self.compare()
         self.assertEqual(code, 0, summary)
+        self.assertEqual(summary['status'], 'identical')
         self.assertEqual(summary['cases'], 56)
         self.assertEqual(summary['cases_raising'], 1)
 
@@ -100,6 +112,7 @@ class Compare(unittest.TestCase):
 ''', '')
         code, summary, out = self.compare()
         self.assertEqual(code, 1)
+        self.assertEqual(summary['status'], 'different')
         self.assertEqual(summary['difference_count'], 1)
         d = summary['differences'][0]
         self.assertEqual(d['before']['raises'], ['ValueError', 'no prices'])
@@ -124,13 +137,60 @@ class Compare(unittest.TestCase):
         self.rewrite('def total(', 'def total_sum(')
         code, summary, _ = self.compare()
         self.assertEqual(code, 2)
+        self.assertEqual(summary['status'], 'setup_failed')
         self.assertIn('setup failed', summary['observed'])
 
-    def test_network_is_blocked(self):
+    def test_blocked_network_is_its_own_status_never_success(self):
         self.cases.write_text('def cases():\n    yield "socket:create_connection", ((\"example.com\", 80),), {"timeout": 2}\n')
-        code, summary, _ = self.compare()
-        self.assertEqual(code, 0)
+        code, summary, out = self.compare()
+        self.assertEqual(code, 4)
+        self.assertEqual((summary['status'], summary['exit_code']), ('blocked', 4))
         self.assertIn('example.com', summary['blocked_hosts'])
+        self.assertIn('verification blocked', summary['observed'])
+        self.assertIn('blocked, exit 4', out)
+
+    def test_a_difference_still_wins_over_blocked_network(self):
+        self.rewrite('    return len(rows)', '    return len(rows) + 1')
+        self.cases.write_text(CASES + '    yield "socket:create_connection", (("example.com", 80),), {"timeout": 2}\n')
+        code, summary, _ = self.compare()
+        self.assertEqual(code, 1)
+        self.assertEqual(summary['status'], 'different')
+        self.assertIn('example.com', summary['blocked_hosts'])
+
+    def compare_kinds(self, before_body, after_body):
+        for side, body in ((self.before, before_body), (self.after, after_body)):
+            (side / 'shop' / 'kinds.py').write_text(KINDS_HEADER + textwrap.dedent(body))
+        names = ('flag', 'nested', 'num', 'whole', 'color', 'keys', 'members')
+        self.cases.write_text('def cases():\n' + ''.join(f'    yield "shop.kinds:{n}", (), {{}}\n' for n in names))
+        return self.compare()
+
+    def test_return_type_changes_are_differences(self):
+        code, summary, _ = self.compare_kinds(KINDS, '''\
+            def flag(): return 1
+            def nested(): return {"ok": [1, (0,)], "n": True}
+            def num(): return "1.0"
+            def whole(): return 1.0
+            def color(): return 1
+            def keys(): return {1: "a"}
+            def members(): return {True, 2}
+        ''')
+        self.assertEqual(code, 1, summary)
+        self.assertEqual(summary['difference_count'], 7)
+        first = summary['differences'][0]
+        self.assertEqual((first['before']['result'], first['after']['result']), ({'bool': True}, 1))
+
+    def test_same_types_from_different_code_stay_identical(self):
+        code, summary, _ = self.compare_kinds(KINDS, '''\
+            def flag(): return 3 > 2
+            def nested(): return dict(ok=[bool(1), (1 == 2,)], n=len("x"))
+            def num(): return 2 / 2
+            def whole(): return 3 // 3
+            def color(): return Color(1)
+            def keys(): return {not False: "a"}
+            def members(): return set([2, 1])
+        ''')
+        self.assertEqual(code, 0, summary)
+        self.assertEqual(summary['cases'], 7)
 
 
 class Journal(unittest.TestCase):
@@ -200,6 +260,36 @@ class Journal(unittest.TestCase):
         self.assertEqual(self.run_cmd('undo', '2')[0], 0)
         self.assertEqual(self.run_cmd('undo', '1')[0], 0)
         self.assertIn('x1 = 1\n', (self.repo / 'a.py').read_text())
+
+    def files(self):
+        return {p.name: p.read_bytes() for p in self.repo.iterdir() if p.is_file()}
+
+    def test_interrupted_undo_refuses_and_keeps_later_work(self):
+        (self.repo / 'notes.txt').write_text('uncommitted, not part of any change\n')
+        self.assertEqual(self.run_cmd('begin', '1', 'a.py', 'new.py')[0], 0)
+        self.edit('a.py', 'x1 = 1\n', 'x1 = 100\n')  # the change's edit, then no `end`
+        (self.repo / 'new.py').write_text('agent\n')
+        self.edit('a.py', 'x30 = 30\n', 'x30 = 30  # user note\n')  # later edits by the user
+        (self.repo / 'new.py').write_text('user work\n')
+        before = self.files()
+        code, _, err = self.run_cmd('undo', '1')
+        self.assertEqual(code, 1)
+        self.assertIn('interrupted before end', err)
+        self.assertIn('a.py, new.py', err)
+        self.assertEqual(self.files(), before)
+        patch = (self.journal / '1' / 'interrupted.patch').read_text()
+        self.assertIn('+x30 = 30  # user note', patch)
+        self.assertIn('+user work', patch)
+        status = sh(SCRIPTS / 'refine_apply.py', 'status', '--journal', self.journal)[1]
+        self.assertIn('1: editing', status)
+
+    def test_interrupted_undo_with_nothing_changed_succeeds(self):
+        self.assertEqual(self.run_cmd('begin', '1', 'a.py', 'new.py')[0], 0)
+        before = self.files()
+        code, out, err = self.run_cmd('undo', '1')
+        self.assertEqual(code, 0, err)
+        self.assertIn('nothing to undo', out)
+        self.assertEqual(self.files(), before)
 
 
 if __name__ == '__main__':

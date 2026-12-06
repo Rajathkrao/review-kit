@@ -309,8 +309,11 @@ order (a move as its listed steps).
    (edge inputs from the contract plus a few hundred generated with `random.Random(0)`; make sure
    every branch you changed is hit), and run
    `python3 "${CLAUDE_SKILL_DIR}/scripts/compare_impl.py" --before "$J/baseline/<import root>" --after <repo>/<import root> "$J/cases_<n>.py"`.
-   It compares results, exceptions, argument mutation, files written, stdout/stderr and logs. Any
-   difference fails the change. A setup failure, a timeout or blocked network proves nothing.
+   It compares results (with their types: `True`, `1` and `1.0` differ), exceptions, argument
+   mutation, files written, stdout/stderr and logs. Only exit 0 (`"status": "identical"`) counts as
+   evidence. Exit 1 (`different`) fails the change. Exit 2 (`setup_failed`), 3 (`timeout`) and
+   4 (`blocked`: a case tried to reach the network and was refused) prove nothing: the change is
+   "verification blocked", never "verified".
 5. **Challenge risky changes independently.** A change needs a fresh reviewer when it is a move or
    move step, removes or changes a public name or signature, merges code paths, touches exception
    handling, I/O, ordering, concurrency or caching, or changes more than ~30 lines. Don't wait for
@@ -342,10 +345,14 @@ existing tests must not gain new failures. Report it as "Behavior changed on pur
   re-run the same checks.
 - **Undo only your own change.** Still failing: `$A undo --root <repo> --journal "$J" <n>`. It
   restores exactly what that change touched and refuses if a later change edited the same lines
-  (undo that one first). Never `git checkout`, `git stash` or `git restore`: the user may have
+  (undo that one first). A change interrupted between `begin` and `end` cannot be told apart from
+  later work, so its undo refuses whenever its files changed and writes `$J/<n>/interrupted.patch`:
+  leave the files as they are, report "Undo refused (interrupted)" with that path, and don't revert
+  by guessing. Never `git checkout`, `git stash`, `git restore` or `git reset`: the user may have
   uncommitted work in the same files. Say what was learned and what remains unresolved.
 - **Verification blocked.** A check that cannot run (a missing dependency, an import that fails on
-  something absent, a service, database or network that isn't there, no test runner, a timeout)
+  something absent, a service, database or network that isn't there, no test runner, a timeout,
+  `compare_impl.py` exit 2, 3 or 4)
   is "verification blocked: <what is missing>", never "verified", and never a reason to skip to
   "verified" on weaker evidence. The edit stays applied so the user can run the check where it
   works; give the exact command and the undo command. If the only evidence possible is a reading of
