@@ -3,6 +3,19 @@
 Claude Code picks up a new release only when `version` in `.claude-plugin/plugin.json` goes up.
 Compare the top entry here with the `rk v…` on a report's Execution line, or with `/plugin` → Installed.
 
+## 1.9.1 · 2026-12-06
+Three fixes to refine's apply-stage checks.
+- `compare_impl.py` keeps types when it normalizes results, also inside containers and dict keys:
+  `True` vs `1`, `1` vs `1.0`, `1.0` vs `"1.0"` and an `IntEnum` vs a plain int are now differences
+  (before, `True == 1` made them look identical).
+- `compare_impl.py` reports blocked network as its own result: `"status": "blocked"`, exit 4, and
+  "verification blocked" in `observed`, instead of exit 0. Every summary now has a `status`
+  (identical, different, setup_failed, timeout, blocked); only exit 0 is evidence.
+- `refine_apply.py undo` on a change interrupted between `begin` and `end` no longer restores the
+  recorded files over whatever is there now. If any file changed since `begin`, it refuses, changes
+  nothing and writes `interrupted.patch` for review; it succeeds only when there is nothing to undo.
+  `begin` on a change still being edited is refused too, so a retry can't replace the saved originals.
+
 ## 1.9.0 · 2026-12-05
 Refine becomes two stages: explain, then apply with proof.
 - **Stage 1 explains, no edits.** Each numbered item says what makes the code harder to maintain,

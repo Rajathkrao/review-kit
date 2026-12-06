@@ -15,6 +15,10 @@
       byte for byte; files a later change also edited get change N's patch reversed with
       `git apply -R` (working tree only, never the index). Refuses, and changes nothing, when the
       reverse patch does not apply cleanly.
+      A change interrupted between begin and end has no record of what it wrote, so its edits
+      cannot be told apart from anything written after them: undo then succeeds only if every
+      file is still as `begin` recorded it (nothing to undo). Otherwise it refuses, changes
+      nothing, and writes DIR/N/interrupted.patch (recorded state → files now) for review.
   refine_apply.py status --journal DIR
 
 Never touches the git index, HEAD or any file the change did not list. Exit 0 on success, 1 on a
@@ -83,8 +87,10 @@ def baseline(a):
 def begin(a):
     state = load(a.journal)
     n = str(a.n)
-    if n in state and state[n].get("status") == "applied":
-        print(f"change {n} is already recorded as applied; undo it or pick another number", file=sys.stderr)
+    if n in state and state[n].get("status") in ("applied", "editing"):
+        # "editing": a begin with no end. Starting again would replace the only copy of the originals.
+        print(f"change {n} is already recorded as {state[n]['status']}; undo it or pick another number",
+              file=sys.stderr)
         return 1
     files = sorted({rel(a.root, f) for f in a.files})
     d = Path(a.journal) / n
@@ -109,10 +115,25 @@ def end(a):
     entry["absent_before"] += extra  # created by this change
     d = Path(a.journal) / n
     entry["absent_after"] = copy_state(a.root, entry["files"], d / "after")
+    patch, added, removed = diff(entry["files"], lambda f: read(d / "before", f, entry["absent_before"]),
+                                 lambda f: read(d / "after", f, entry["absent_after"]))
+    (d / "change.patch").write_text(patch, errors="surrogateescape")
+    entry.update(status="applied", added=added, removed=removed)
+    save(a.journal, state)
+    print(f"change {n}: +{added} -{removed} lines in {sum(1 for f in entry['files'])} file(s); patch {d / 'change.patch'}")
+    return 0
+
+
+def current(root, f):
+    p = Path(root) / f
+    return p.read_bytes() if p.is_file() else None
+
+
+def diff(files, old_of, new_of):
+    """A unified diff of FILES from old_of(f) to new_of(f) (bytes, or None for absent); with +/- counts."""
     patch, added, removed = [], 0, 0
-    for f in entry["files"]:
-        old = read(d / "before", f, entry["absent_before"])
-        new = read(d / "after", f, entry["absent_after"])
+    for f in files:
+        old, new = old_of(f), new_of(f)
         if old == new:
             continue
         o = [] if old is None else old.decode(errors="surrogateescape").splitlines(keepends=True)
@@ -125,11 +146,7 @@ def end(a):
             elif line.startswith("-") and not line.startswith("---"):
                 removed += 1
         patch += [ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n" for ln in lines]
-    (d / "change.patch").write_text("".join(patch), errors="surrogateescape")
-    entry.update(status="applied", added=added, removed=removed)
-    save(a.journal, state)
-    print(f"change {n}: +{added} -{removed} lines in {sum(1 for f in entry['files'])} file(s); patch {d / 'change.patch'}")
-    return 0
+    return "".join(patch), added, removed
 
 
 def undo(a):
@@ -140,12 +157,27 @@ def undo(a):
         print(f"change {n} is not applied", file=sys.stderr)
         return 1
     d = Path(a.journal) / n
-    if entry["status"] == "editing":  # edit interrupted before `end`: restore everything recorded
-        exact, rest = entry["files"], []
+    if entry["status"] == "editing":
+        # Interrupted before `end`: there is no record of what the change wrote, so whatever differs
+        # from `begin` may also hold the user's later edits. Never overwrite it; show it instead.
+        before = lambda f: read(d / "before", f, entry["absent_before"])  # noqa: E731
+        changed = [f for f in entry["files"] if current(a.root, f) != before(f)]
+        if not changed:
+            entry["status"] = "undone"
+            save(a.journal, state)
+            print(f"change {n}: interrupted before end, but the files it listed are as begin recorded them; "
+                  "nothing to undo (files it created but never listed are not tracked)")
+            return 0
+        patch, added, removed = diff(changed, before, lambda f: current(a.root, f))
+        (d / "interrupted.patch").write_text(patch, errors="surrogateescape")
+        print(f"change {n}: refused, it was interrupted before end, so its edits cannot be told apart from\n"
+              f"later work in {', '.join(changed)} (+{added} -{removed} lines since begin). Nothing was changed.\n"
+              f"Review {d / 'interrupted.patch'} and revert only this change's lines by hand.", file=sys.stderr)
+        return 1
     else:
         exact, rest = [], []
         for f in entry["files"]:
-            now = None if not (Path(a.root) / f).is_file() else (Path(a.root) / f).read_bytes()
+            now = current(a.root, f)
             (exact if now == read(d / "after", f, entry["absent_after"]) else rest).append(f)
     if rest:
         cmd = ["git", "apply", "-R", "--whitespace=nowarn"] + [f"--include={f}" for f in rest]

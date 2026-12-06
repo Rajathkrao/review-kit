@@ -38,7 +38,9 @@ verified), the evidence so far (commands run and their output), `COMPARE_SCRIPT`
    `COMPARE_SCRIPT`) holding the inputs that should expose it, and run once:
    `python3 COMPARE_SCRIPT --before BASELINE --after SOURCE PKG/refine/check_<N>.py`
    (point both at the matching import roots, e.g. `BASELINE/src` and `SOURCE/src` in a src
-   layout). A difference in its output is the proof. Setup failure or a timeout proves nothing.
+   layout). A difference in its output (exit 1) is the proof. Setup failure (2), a timeout (3) or
+   blocked network (4, `"status": "blocked"`) proves nothing either way: report it as an evidence
+   gap, never as support for `holds`.
 5. Decide:
    - `holds`: you looked for differences along the paths above and found none, and the evidence
      reaches the changed lines.

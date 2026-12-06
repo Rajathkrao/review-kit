@@ -13,13 +13,17 @@ comparable (for example, a generator into a list).
 Each side runs in its own sandboxed process (outside network refused, temp working folder, time
 limit), and each case in a fresh empty working folder. Per case it records:
   - the result, normalized (containers, dataclasses and plain objects by value; memory addresses
-    stripped), or the exception type and message,
+    stripped; types kept, so True, 1 and 1.0 differ, also inside containers), or the exception
+    type and message,
   - the arguments after the call (in-place mutation is behavior),
   - stdout and stderr, and every file the call created or changed in its working folder,
   - log records at every level.
 
-Prints the differences (the first 10) and, last, a JSON summary line. Exit code: 0 identical,
-1 a difference, 2 setup failed (a side or the cases file could not import), 3 timeout.
+Prints the differences (the first 10) and, last, a JSON summary line whose "status" is one of
+identical, different, setup_failed, timeout, blocked. Exit code: 0 identical, 1 a difference,
+2 setup failed (a side or the cases file could not import), 3 timeout, 4 blocked (no difference
+seen, but a case tried to reach the network and was refused, so the comparison is inconclusive:
+never report it as verified). Only exit 0 means the two sides behaved the same.
 A run that never reached the changed code proves nothing: pick targets that call it.
 """
 import argparse
@@ -45,11 +49,18 @@ def norm(value, depth=0):
     """A JSON-able picture of a value, by content rather than identity."""
     if depth > 8:
         return "<deep>"
-    if value is None or isinstance(value, (bool, int, str)):
+    # Exact types only, and tagged where JSON or == would merge them: True == 1 == 1.0 in Python,
+    # and a float shown as its repr would equal that string. Subclasses (IntEnum, StrEnum, ...)
+    # keep their type name.
+    if value is None or type(value) in (int, str):
         return value
-    if isinstance(value, float):
-        return repr(value)  # keeps nan, inf and -0.0 distinct
+    if type(value) is bool:
+        return {"bool": value}
+    if type(value) is float:
+        return {"float": repr(value)}  # repr keeps nan, inf and -0.0 distinct
     kind = type(value).__qualname__
+    if isinstance(value, (int, float, str)):
+        return {kind: ADDR.sub("", repr(value))}
     if isinstance(value, bytes):
         return {"bytes": value.hex()}
     if isinstance(value, (list, tuple)):
@@ -204,17 +215,17 @@ def main(argv=None):
                                  [str(Path(a.before).resolve()), after_root])
     summary = {"cases_file": str(cases), "before": a.before, "after": a.after}
     if before.get("timeout") or after.get("timeout"):
-        code, observed = 3, f"timed out after {a.timeout} s"
+        code, status, observed = 3, "timeout", f"timed out after {a.timeout} s"
     elif not (before["setup_succeeded"] and after["setup_succeeded"]):
         side = "before" if not before["setup_succeeded"] else "after"
-        code, observed = 2, f"setup failed ({side}): " + (before if side == "before" else after).get("setup_error", "")
+        code, status, observed = 2, "setup_failed", f"setup failed ({side}): " + (before if side == "before" else after).get("setup_error", "")
     elif not before["cases"]:
-        code, observed = 2, "setup failed: cases() yielded nothing"
+        code, status, observed = 2, "setup_failed", "setup failed: cases() yielded nothing"
     elif any(c.get("setup_error") for c in before["cases"] + after["cases"]):
         bad = next(c for c in before["cases"] + after["cases"] if c.get("setup_error"))
-        code, observed = 2, f"setup failed: target {bad['target']}: {bad['setup_error']}"
+        code, status, observed = 2, "setup_failed", f"setup failed: target {bad['target']}: {bad['setup_error']}"
     elif len(before["cases"]) != len(after["cases"]):
-        code, observed = 2, "setup failed: the two sides produced a different number of cases"
+        code, status, observed = 2, "setup_failed", "setup failed: the two sides produced a different number of cases"
     else:
         diffs = compare(before, after)
         raised = sum(1 for c in before["cases"] if "raises" in c)
@@ -224,15 +235,18 @@ def main(argv=None):
         summary["cases_raising"] = raised
         summary["seconds"] = {"before": before.get("seconds"), "after": after.get("seconds")}
         if diffs:
-            code, observed = 1, f"{len(diffs)} of {len(before['cases'])} cases differ"
+            code, status, observed = 1, "different", f"{len(diffs)} of {len(before['cases'])} cases differ"
         else:
-            code, observed = 0, f"{len(before['cases'])} cases identical ({raised} raise the same exception)"
+            code, status, observed = 0, "identical", f"{len(before['cases'])} cases identical ({raised} raise the same exception)"
         b_s, a_s = before.get("seconds") or 0, after.get("seconds") or 0
         if a_s > 0.5 and a_s > 3 * max(b_s, 0.01):
             observed += f"; slower: {b_s} s before, {a_s} s after"
     blocked = sorted(set(before.get("blocked_hosts", []) + after.get("blocked_hosts", [])))
-    summary.update(exit_code=code, observed=observed, blocked_hosts=blocked)
-    print(f"== compare {cases.name} → exit {code}")
+    if blocked and code == 0:  # nothing differed, but code that needs the network never really ran
+        code, status = 4, "blocked"
+        observed = f"verification blocked: network refused ({', '.join(blocked)}); " + observed
+    summary.update(status=status, exit_code=code, observed=observed, blocked_hosts=blocked)
+    print(f"== compare {cases.name} → {status}, exit {code}")
     print(f"   {observed}")
     if blocked:
         print(f"   network blocked: {', '.join(blocked)} (the code is not pure; treat the comparison as inconclusive)")
