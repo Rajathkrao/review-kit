@@ -87,8 +87,10 @@ def baseline(a):
 def begin(a):
     state = load(a.journal)
     n = str(a.n)
-    if n in state and state[n].get("status") == "applied":
-        print(f"change {n} is already recorded as applied; undo it or pick another number", file=sys.stderr)
+    if n in state and state[n].get("status") in ("applied", "editing"):
+        # "editing": a begin with no end. Starting again would replace the only copy of the originals.
+        print(f"change {n} is already recorded as {state[n]['status']}; undo it or pick another number",
+              file=sys.stderr)
         return 1
     files = sorted({rel(a.root, f) for f in a.files})
     d = Path(a.journal) / n
@@ -163,7 +165,8 @@ def undo(a):
         if not changed:
             entry["status"] = "undone"
             save(a.journal, state)
-            print(f"change {n}: interrupted before end, but its files are as begin recorded them; nothing to undo")
+            print(f"change {n}: interrupted before end, but the files it listed are as begin recorded them; "
+                  "nothing to undo (files it created but never listed are not tracked)")
             return 0
         patch, added, removed = diff(changed, before, lambda f: current(a.root, f))
         (d / "interrupted.patch").write_text(patch, errors="surrogateescape")

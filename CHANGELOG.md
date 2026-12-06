@@ -14,6 +14,7 @@ Three fixes to refine's apply-stage checks.
 - `refine_apply.py undo` on a change interrupted between `begin` and `end` no longer restores the
   recorded files over whatever is there now. If any file changed since `begin`, it refuses, changes
   nothing and writes `interrupted.patch` for review; it succeeds only when there is nothing to undo.
+  `begin` on a change still being edited is refused too, so a retry can't replace the saved originals.
 
 ## 1.9.0 · 2026-12-05
 Refine becomes two stages: explain, then apply with proof.

@@ -282,6 +282,10 @@ class Journal(unittest.TestCase):
         self.assertIn('+user work', patch)
         status = sh(SCRIPTS / 'refine_apply.py', 'status', '--journal', self.journal)[1]
         self.assertIn('1: editing', status)
+        code, _, err = self.run_cmd('begin', '1', 'a.py')  # would replace the saved originals
+        self.assertEqual(code, 1)
+        self.assertIn('already recorded as editing', err)
+        self.assertNotIn('x1 = 100', (self.journal / '1' / 'before' / 'a.py').read_text())
 
     def test_interrupted_undo_with_nothing_changed_succeeds(self):
         self.assertEqual(self.run_cmd('begin', '1', 'a.py', 'new.py')[0], 0)

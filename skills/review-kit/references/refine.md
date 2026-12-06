@@ -383,7 +383,8 @@ Run `python3 "${CLAUDE_SKILL_DIR}/scripts/refine_map.py" --compare "$PKG/refine-
 
 Results are one of: **Applied and verified** · **Fixed and verified** (bug fixes, behavior changed
 on purpose) · **Applied, verification blocked** (and what is missing) · **Undone** (what failed,
-after the correction attempt) · **Left unchanged** (what was discovered before editing, or the
+after the correction attempt) · **Undo refused (interrupted)** (the `interrupted.patch` path) ·
+**Left unchanged** (what was discovered before editing, or the
 change was no simpler). The Verification cell names the checks that actually ran, not the ones
 planned. "Verified" means the acceptance rule holds: a useful improvement, a preserved contract,
 and evidence that reached the changed lines.
